@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Skyward Isles — a tiny archipelago flight game</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0b1020; font-family: "Avenir Next", "Segoe UI", system-ui, sans-serif; }
+  #gl { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  #status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+  /* ---------- HUD ---------- */
+  #hud { position: fixed; inset: 0; pointer-events: none; color: #eaf6ff; }
+  .panel { position: absolute; background: rgba(6, 18, 32, .55); border: 1px solid rgba(140, 210, 255, .35);
+           border-radius: 10px; padding: 8px 12px; backdrop-filter: blur(2px); }
+  #instruments { top: 14px; left: 14px; display: flex; gap: 16px; }
+  .gauge .label { font-size: 10px; letter-spacing: .18em; color: #8fd0ff; text-transform: uppercase; }
+  .gauge .value { font-size: 24px; font-weight: 700; line-height: 1.05; font-variant-numeric: tabular-nums; }
+  .gauge .unit { font-size: 11px; color: #bfe3ff; font-weight: 400; }
+  #mission { top: 14px; right: 14px; text-align: right; }
+  #mission .big { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  #mission .label { font-size: 10px; letter-spacing: .18em; color: #8fd0ff; text-transform: uppercase; }
+  #flash { position: absolute; top: 22%; left: 50%; transform: translateX(-50%); font-size: 44px; font-weight: 800;
+           color: #ffd75e; text-shadow: 0 3px 18px rgba(0,0,0,.55); opacity: 0; transition: opacity .25s; letter-spacing: .02em; }
+  #hint { position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%); font-size: 12.5px; color: #cfeaff;
+          background: rgba(6, 18, 32, .45); padding: 6px 14px; border-radius: 999px; white-space: nowrap; }
+  #nextring { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); font-size: 13px; color: #ffe9a8;
+               background: rgba(6, 18, 32, .45); padding: 6px 14px; border-radius: 999px; }
+  b.key { background: #12314f; border: 1px solid #3f7fb8; border-bottom-width: 2px; border-radius: 4px; padding: 0 5px; font-weight: 600; }
+
+  /* ---------- Cockpit dashboard (2D canvas, cockpit view only) ---------- */
+  #dash { position: fixed; left: 50%; bottom: 0; transform: translateX(-50%); display: none; }
+
+  /* ---------- Screens ---------- */
+  .screen { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+            text-align: center; color: #eaf6ff; background: radial-gradient(ellipse at 50% 35%, rgba(10,30,55,.25), rgba(4,10,22,.78));
+            pointer-events: none; }
+  .screen h1 { font-size: 58px; margin: 0 0 4px; letter-spacing: .04em; color: #fff;
+               text-shadow: 0 4px 30px rgba(0,0,0,.6); }
+  .screen h1 .accent { color: #ff5347; }
+  .screen p.sub { font-size: 17px; color: #bfe3ff; margin: 2px 0 18px; }
+  .screen .card { background: rgba(6, 18, 32, .66); border: 1px solid rgba(140, 210, 255, .35); border-radius: 14px;
+                  padding: 16px 26px; font-size: 15px; line-height: 1.75; }
+  .screen .go { margin-top: 20px; font-size: 15px; color: #ffd75e; letter-spacing: .12em; text-transform: uppercase; animation: pulse 1.4s infinite; }
+  @keyframes pulse { 50% { opacity: .45; } }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<canvas id="gl" aria-label="Skyward Isles: fly a small red-and-white aeroplane through golden rings over a volcanic island, then land on the coastal runway"></canvas>
+<p id="status" role="status" aria-live="polite"></p>
+
+<div id="hud" class="hidden">
+  <div class="panel" id="instruments">
+    <div class="gauge"><div class="label">Altitude</div><div class="value"><span id="alt">0</span> <span class="unit">m</span></div></div>
+    <div class="gauge"><div class="label">Speed</div><div class="value"><span id="spd">0</span> <span class="unit">km/h</span></div></div>
+    <div class="gauge"><div class="label">Heading</div><div class="value"><span id="hdg">000</span><span class="unit">°</span></div></div>
+    <div class="gauge"><div class="label">Throttle</div><div class="value"><span id="thr">0</span><span class="unit">%</span></div></div>
+  </div>
+  <div class="panel" id="mission">
+    <div class="label">Rings</div><div class="big"><span id="rings">0 / 8</span></div>
+    <div class="label" style="margin-top:6px">Time</div><div class="big" id="time">2:30</div>
+    <div class="label" style="margin-top:6px">Score</div><div class="big" id="score">0</div>
+  </div>
+  <div id="nextring">➤ next ring 0 m</div>
+  <div id="flash"></div>
+  <div id="hint"><b class="key">W</b>/<b class="key">S</b> throttle · <b class="key">←</b><b class="key">→</b> roll · <b class="key">↑</b><b class="key">↓</b> pitch · <b class="key">A</b>/<b class="key">D</b> rudder · <b class="key">C</b> cockpit · <b class="key">P</b> pause · mouse drag steers too</div>
+</div>
+
+<canvas id="dash" width="760" height="210"></canvas>
+
+<div class="screen" id="title">
+  <h1>SKYWARD <span class="accent">ISLES</span></h1>
+  <p class="sub">Eight golden rings over a sleeping volcano. One little aeroplane. Two and a half minutes.</p>
+  <div class="card">
+    Take off from the coastal strip, thread every ring in order — each one lights the way to the next —<br>
+    then come home and land gently on the runway. Too fast, too low, or into the mountain… and it's a swim.
+  </div>
+  <p class="go">Press Enter or click to fly</p>
+</div>
+
+<div class="screen hidden" id="over">
+  <h1 id="over-title">DOWN IN THE COCONUT TREES</h1>
+  <p class="sub" id="over-sub">The island keeps your aeroplane. The crabs are delighted.</p>
+  <div class="card" id="over-stats"></div>
+  <p class="go">Press Enter to fly again</p>
+</div>
+
+<div class="screen hidden" id="done">
+  <h1>WHEELS DOWN. <span class="accent">YOU DID IT.</span></h1>
+  <p class="sub">Every ring threaded, and a landing the whole village applauds.</p>
+  <div class="card" id="done-stats"></div>
+  <p class="go">Press Enter to fly again</p>
+</div>
+
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>
